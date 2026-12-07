@@ -16,7 +16,7 @@ Same root cause as angular/angular-cli#34163; angular/angular-cli#34177 fixed on
 ```
 npm install
 npm run backend     # terminal 1
-npm start           # terminal 2: ng serve --proxy-config proxy.conf.json
+npm start           # terminal 2
 ```
 
 Open http://localhost:4200/. The page shows **Hello v1**.
@@ -38,32 +38,6 @@ on every manual reload. In the network tab `/main.js` contains `Hello v3`, and t
 Restarting `ng serve` fixes it. The bug is masked if step 2 is an HMR-able change on its own
 (template text only, inline `styles`, a separate `.html`/`.css` file): that sends a new component
 update and refreshes the cache.
-
-## Cause
-
-`packages/angular/build/src/builders/dev-server/vite/index.ts`:
-
-- `ResultKind.ComponentUpdate` stores the update in `templateUpdates`.
-- The map is cleared on `ResultKind.Full` only; later rebuilds are `ResultKind.Incremental`.
-- `resetComponentUpdates` runs only in `createAngularIndexHtmlMiddleware` and the SSR middlewares.
-  With `/` proxied to a backend, neither handles the page request.
-- Each component chunk calls `<Component>_HmrLoad(Date.now())` at module evaluation; the
-  component middleware returns the cached module and the runtime applies it with
-  `ɵɵreplaceMetadata`.
-
-## Suggested fix
-
-In the `ResultKind.Incremental` case, after `needClientUpdate = !result.background;`:
-
-```ts
-if (needClientUpdate) {
-  templateUpdates.clear();
-}
-```
-
-Background results must keep the map: the `ComponentUpdate` that follows them relies on it.
-Applying this change to `node_modules/@angular/build/src/builders/dev-server/vite/index.js` and
-restarting `ng serve` makes step 2 show `Hello v3 (3)`.
 
 ## Environment
 
