@@ -1,0 +1,5 @@
+{
+  "^/(?!main\\.js|polyfills\\.js|styles\\.css|chunk-|@|favicon\\.ico|.*\\.map$).*": {
+    "target": "http://localhost:8099"
+  }
+}
