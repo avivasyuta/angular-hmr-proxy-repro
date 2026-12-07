@@ -15,35 +15,36 @@ serve
 
 ## Is this a regression?
 
-Unknown. Component HMR exists since v19; the reset in the index-html middleware exists since the
-feature was added, so the proxied case has probably never been reset.
+Unknown. Component HMR exists since v19, and the reset in the index-html middleware was added
+together with it, so the proxied case has probably never worked.
 
 ## Description
 
 The dev server keeps component HMR updates in the `templateUpdates` map and serves them from
-`/@ng/component?c=<id>`. Every component chunk calls `<Component>_HmrLoad(Date.now())` at module
-evaluation, so the map is read on every page load, not only after a live update.
+`/@ng/component?c=<id>`. Every component chunk calls `<Component>_HmrLoad(Date.now())` when its
+module is evaluated, so the map is read on every page load, not only right after a live update.
 
-The map is cleared in two places only:
+The map is cleared in two places. The first is the `ResultKind.Full` branch in
+`builders/dev-server/vite/index.ts`, which only runs for the initial build. The second is
+`resetComponentUpdates()`, which `createAngularIndexHtmlMiddleware` and the SSR middlewares in
+`tools/vite/plugins/setup-middlewares-plugin.ts` call when they serve a page.
 
-- `ResultKind.Full` in `builders/dev-server/vite/index.ts` (the first build);
-- `resetComponentUpdates()` called from `createAngularIndexHtmlMiddleware` and the SSR middlewares
-  in `tools/vite/plugins/setup-middlewares-plugin.ts`.
+When the application's page HTML is not served by `ng serve`, neither of those middlewares sees
+the page request. This is the case when a backend renders the page and `--proxy-config` forwards
+`/` to it, with `ng serve` providing only the bundles. The later `ResultKind.Incremental` rebuilds
+leave the map untouched, so the cached update outlives every rebuild.
 
-When the application's page HTML is not served by `ng serve` (a backend renders the page and
-`--proxy-config` forwards `/` to it, with `ng serve` providing only the bundles), neither middleware
-handles the page request, and later `ResultKind.Incremental` rebuilds leave the map untouched.
+The visible result needs two edits to the same component. The first is an HMR-able change, which
+gets cached. The second is a non-HMR-able change, which triggers a full reload. From then on every
+page load first renders the fresh bundle and then `ɵɵreplaceMetadata` applies the stale update
+from the cache on top of it. The component shows the old template. If the component's metadata
+changed shape between the two edits, the stale update can also throw at runtime, because the
+template function of the cached update references metadata the new class no longer has. The only
+recovery is restarting `ng serve` or disabling component HMR with `NG_HMR_TEMPLATES=0` or
+`--no-hmr`.
 
-Result: after one HMR-able change (cached) followed by one non-HMR-able change to the same
-component (full reload), every page load first renders the fresh bundle and then
-`ɵɵreplaceMetadata` applies the stale update from the cache on top of it. The component shows the
-old template; if the component's metadata changed shape in between, the stale update can also
-throw at runtime (the template function of the cached update references metadata the new class no
-longer has). The only recovery is restarting `ng serve`, or disabling component HMR
-(`NG_HMR_TEMPLATES=0` / `--no-hmr`).
-
-angular/angular-cli#34163 reported the same mechanism for SSR; angular/angular-cli#34177 added
-the reset to the SSR middlewares only, so the proxied-HTML case is still affected.
+angular/angular-cli#34163 reported the same mechanism for SSR. angular/angular-cli#34177 added the
+reset to the SSR middlewares only, so the proxied-HTML case is still affected.
 
 ## Minimal Reproduction
 
@@ -60,8 +61,8 @@ https://github.com/avivasyuta/angular-hmr-proxy-repro (README has the steps)
    a class field `version = 3;`. Log: `Page reload sent to client(s).`
 
 Actual: the page flashes `Hello v3 (3)` and settles on `Hello v2`, on this and every later
-reload. Network: `/main.js` contains `Hello v3`; the following
-`/@ng/component?c=src%2Fapp%2Fapp.ts%40App&t=...` returns the step 2 module with `Hello v2`.
+reload. In the network tab `/main.js` contains `Hello v3`, and the request that follows it,
+`/@ng/component?c=src%2Fapp%2Fapp.ts%40App&t=...`, returns the step 2 module with `Hello v2`.
 
 Expected: the page shows `Hello v3 (3)`.
 
